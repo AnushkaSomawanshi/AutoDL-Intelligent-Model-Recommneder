@@ -381,7 +381,7 @@ def _train_tabular_tpe(
             history=t.user_attrs.get("history", TrainingHistory([], [], [], [])),
             val_metric=float(t.user_attrs.get("val_metric", -1.0)),
             val_loss=float(t.user_attrs.get("val_loss", float("inf"))),
-            model_name="TabularANN",
+            model_name="TabularResNet" if t.user_attrs.get("config", warm_start_config).get("architecture") == "ResNet" else "TabularANN",
         ))
 
     # ── Full retrain of the best TPE config ───────────────────────────────
@@ -508,7 +508,7 @@ def _train_tabular_tpe(
         history=full_history,
         val_metric=float(best_metric),
         val_loss=float(best_loss),
-        model_name="TabularANN [TPE best]",
+        model_name="TabularResNet [TPE best]" if best_config.get("architecture") == "ResNet" else "TabularANN [TPE best]",
     ))
     LOGGER.info("[TPE] Done. Best val_metric=%.4f after full retrain.", best_metric)
     return trial_results
@@ -831,7 +831,7 @@ def train_models(
                     history=history,
                     val_metric=float(best_metric),
                     val_loss=float(best_loss),
-                    model_name="TabularANN",
+                    model_name="TabularResNet" if tuned.get("architecture") == "ResNet" else "TabularANN",
                 )
             )
 

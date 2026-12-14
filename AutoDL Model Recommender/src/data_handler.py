@@ -31,6 +31,12 @@ def _prepare_preprocessed_tabular(data: pd.DataFrame, target: str) -> Dict[str, 
     X = data.drop(columns=[target]).copy()
     y_raw = data[target].copy()
 
+    if X.shape[1] == 0:
+        raise ValueError("Dataset must contain at least one feature column in addition to the target column.")
+
+    if y_raw.isna().any():
+        raise ValueError("Dataset marked preprocessed but target column contains missing values")
+
     if X.isna().any().any():
         raise ValueError("Dataset marked preprocessed but still contains missing values")
 
@@ -90,6 +96,8 @@ def load_data(file_path: str | Path) -> tuple[Any, str]:
             texts = []
             with open(path, "r", encoding="utf-8") as f:
                 for line in f:
+                    if not line.strip():
+                        continue
                     obj = json.loads(line)
                     texts.append(obj.get("text", ""))
             return texts, "text"
@@ -130,7 +138,7 @@ def validate_data(data: Any) -> Dict[str, Any]:
             "shape": data.shape,
             "dtypes": data.dtypes.astype(str).to_dict(),
             "missing_values": data.isna().sum().to_dict(),
-            "describe": data.describe(include="all").fillna("N/A").to_dict(),
+            "describe": data.describe(include="all").astype(object).fillna("N/A").to_dict(),
         }
     elif isinstance(data, dict) and "images" in data:
         summary = {
@@ -166,6 +174,13 @@ def preprocess_data(
             raise TypeError("Tabular preprocessing expects pandas DataFrame")
         if target is None or target not in data.columns:
             raise ValueError("Valid target column is required for tabular processing")
+
+        valid_target_mask = ~data[target].isna()
+        data = data.loc[valid_target_mask].reset_index(drop=True)
+        if data.empty:
+            raise ValueError("Target column contains only missing values")
+        if data.shape[1] < 2:
+            raise ValueError("Dataset must contain at least one feature column in addition to the target column.")
 
         if assume_preprocessed:
             return _prepare_preprocessed_tabular(data, target)
@@ -320,6 +335,9 @@ def split_data(
     """Split processed data into 70/15/15 train/val/test sets."""
     X = processed_data["X"]
     y = processed_data["y"]
+
+    if len(y) < 4:
+        raise ValueError(f"Dataset too small to split into train/val/test ({len(y)} rows; minimum 4 required).")
 
     def _can_stratify(y_arr: Any) -> bool:
         y_np = np.array(y_arr)

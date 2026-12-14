@@ -23,7 +23,22 @@ from src.flaml_trainer import train_flaml_baseline
 
 setup_logging()
 BASE_DIR = Path(__file__).resolve().parent
-CONFIG = load_config(BASE_DIR / "config.yaml")
+_PRIMARY_CONFIG = BASE_DIR / "config.yaml"
+_EXAMPLE_CONFIG = BASE_DIR / "config.example.yaml"
+if _PRIMARY_CONFIG.exists():
+    CONFIG = load_config(_PRIMARY_CONFIG) or {}
+    CONFIG_SOURCE = "config.yaml"
+elif _EXAMPLE_CONFIG.exists():
+    CONFIG = load_config(_EXAMPLE_CONFIG) or {}
+    CONFIG_SOURCE = "config.example.yaml"
+else:
+    CONFIG = {}
+    CONFIG_SOURCE = "defaults"
+
+API_CONFIG = CONFIG.get("api", {})
+TRAINING_CONFIG = CONFIG.get("training", {})
+PATHS_CONFIG = CONFIG.get("paths", {})
+DEFAULT_LLM_PROVIDER = str(API_CONFIG.get("use_llm", "groq")).lower()
 
 TABULAR_PREP = CONFIG.get("preprocessing", {}).get("tabular", {})
 TAB_ASSUME_PREPROCESSED = bool(TABULAR_PREP.get("assume_preprocessed", False))
@@ -31,9 +46,9 @@ TAB_ENCODING_STRATEGY = str(TABULAR_PREP.get("encoding_strategy", "label")).lowe
 TAB_REMOVE_OUTLIERS = bool(TABULAR_PREP.get("remove_outliers", True))
 TAB_OUTLIER_IQR_K = float(TABULAR_PREP.get("outlier_iqr_k", 1.5))
 
-UPLOAD_DIR = ensure_dir(BASE_DIR / CONFIG["paths"]["upload_dir"])
-MODELS_DIR = ensure_dir(BASE_DIR / CONFIG["paths"]["models_dir"])
-PLOTS_DIR = ensure_dir(BASE_DIR / CONFIG["paths"]["plots_dir"])
+UPLOAD_DIR = ensure_dir(BASE_DIR / PATHS_CONFIG.get("upload_dir", "data/uploads"))
+MODELS_DIR = ensure_dir(BASE_DIR / PATHS_CONFIG.get("models_dir", "data/models"))
+PLOTS_DIR = ensure_dir(BASE_DIR / PATHS_CONFIG.get("plots_dir", "data/models/plots"))
 
 
 st.set_page_config(page_title="Intelligent Deep Learning Model Recommender", layout="wide")
@@ -123,6 +138,11 @@ if uploaded is not None:
                 st.session_state["uploaded_file_token"] = upload_token
 
                 # Reset downstream caches/state because dataset changed.
+                st.session_state["task_info"] = None
+                st.session_state["meta_features"] = None
+                st.session_state["configs"] = None
+                st.session_state["selected_configs"] = None
+                st.session_state["target_col"] = None
                 st.session_state["processed_data_cache"] = None
                 st.session_state["processed_data_signature"] = None
                 st.session_state["train_data"] = None
@@ -130,6 +150,11 @@ if uploaded is not None:
                 st.session_state["test_data"] = None
                 st.session_state["trained_models"] = None
                 st.session_state["best_model_result"] = None
+                st.session_state["test_metrics"] = None
+                st.session_state["xai_results"] = None
+                st.session_state["llm_report"] = None
+                st.session_state["llm_suggestion"] = None
+                st.session_state["llm_chat_history"] = []
                 st.session_state["flaml_model"] = None
                 st.session_state["flaml_metrics"] = None
 
@@ -303,19 +328,19 @@ if st.session_state.get("task_info") and st.button("Start Training", type="prima
                         train_data=train_data,
                         val_data=val_data,
                         models_dir=MODELS_DIR,
-                        num_optuna_trials=int(CONFIG["training"]["num_optuna_trials"]),
-                        early_stopping_patience=int(CONFIG["training"]["early_stopping_patience"]),
-                        max_epochs=int(CONFIG["training"]["max_epochs"]),
+                        num_optuna_trials=int(TRAINING_CONFIG.get("num_optuna_trials", 5)),
+                        early_stopping_patience=int(TRAINING_CONFIG.get("early_stopping_patience", 3)),
+                        max_epochs=int(TRAINING_CONFIG.get("max_epochs", 10)),
                         progress_callback=_progress_callback,
                         warm_start_config=None,
                         # LLM cross-config warm-start: each config's trial 0 uses LLM suggestion
-                        llm_provider=CONFIG["api"].get("use_llm", "groq"),
-                        llm_api_keys=CONFIG["api"],
+                        llm_provider=DEFAULT_LLM_PROVIDER,
+                        llm_api_keys=API_CONFIG,
                         meta_features=st.session_state.get("meta_features"),
                     )
 
                 with st.spinner("Training FLAML AutoML Baseline..."):
-                    flaml_time_budget = int(CONFIG["training"].get("flaml_time_budget", 60))
+                    flaml_time_budget = int(TRAINING_CONFIG.get("flaml_time_budget", 60))
                     flaml_model, flaml_metrics = train_flaml_baseline(
                         task_info=task_info,
                         train_data=train_data,
@@ -344,8 +369,8 @@ if st.session_state.get("task_info") and st.button("Start Training", type="prima
                         suggestion = suggest_config_with_llm(
                             previous_results=prior,
                             meta_features=st.session_state.get("meta_features"),
-                            llm_provider=CONFIG["api"].get("use_llm", "gemini"),
-                            api_keys=CONFIG["api"],
+                            llm_provider=DEFAULT_LLM_PROVIDER,
+                            api_keys=API_CONFIG,
                         )
                         st.session_state["llm_suggestion"] = suggestion
 
@@ -359,21 +384,24 @@ if st.session_state.get("best_model_result") and st.session_state.get("task_info
     best = st.session_state["best_model_result"]
 
     trained_models = st.session_state.get("trained_models") or []
+    is_regression = "regression" in task_info.task_type
+    metric_label = "Val (-MSE)" if is_regression else "Val Accuracy"
     if trained_models:
         st.subheader("Training Summary")
         summary_rows: List[Dict[str, Any]] = []
         for idx, tm in enumerate(trained_models, start=1):
+            mapped_val = tm.config.get("mapped_val_metric") if is_regression else tm.config.get("mapped_val_accuracy")
+            final_val = tm.config.get("final_retrain_val_metric") if is_regression else tm.config.get("final_retrain_val_accuracy")
             summary_rows.append(
                 {
                     "Config": int(tm.config.get("config_id", idx)),
+                    "Architecture": tm.config.get("architecture", "ANN"),
                     "Best Trial Objective": round(float(tm.config.get("best_trial_objective", float("nan"))), 5)
                     if tm.config.get("best_trial_objective") is not None
                     else None,
-                    "Mapped Val Accuracy": round(float(tm.config.get("mapped_val_accuracy", float("nan"))), 5)
-                    if tm.config.get("mapped_val_accuracy") is not None
-                    else None,
-                    "Final Retrain Val Accuracy": round(float(tm.config.get("final_retrain_val_accuracy", tm.val_metric)), 5)
-                    if tm.config.get("final_retrain_val_accuracy") is not None
+                    f"Mapped {metric_label}": round(float(mapped_val), 5) if mapped_val is not None else None,
+                    f"Final Retrain {metric_label}": round(float(final_val), 5)
+                    if final_val is not None
                     else round(float(tm.val_metric), 5),
                     "Adaptive Retry Used": bool(tm.config.get("adaptive_retry", False)),
                 }
@@ -381,7 +409,7 @@ if st.session_state.get("best_model_result") and st.session_state.get("task_info
         st.dataframe(pd.DataFrame(summary_rows), width="stretch")
 
     model = build_tabular_model(task_info, best.config)
-    state = torch.load(best.model_path, map_location="cpu")
+    state = torch.load(best.model_path, map_location="cpu", weights_only=True)
     model.load_state_dict(state)
 
     metrics = evaluate_model(model, st.session_state["test_data"], task_info)
@@ -432,7 +460,7 @@ if st.session_state.get("best_model_result") and st.session_state.get("train_dat
                 st.warning("Current explainability pipeline in this release supports tabular classification best.")
             else:
                 model = build_tabular_model(task_info, st.session_state["best_model_result"].config)
-                model.load_state_dict(torch.load(st.session_state["best_model_result"].model_path, map_location="cpu"))
+                model.load_state_dict(torch.load(st.session_state["best_model_result"].model_path, map_location="cpu", weights_only=True))
 
                 with st.spinner("Generating XAI artifacts..."):
                     xai_results = generate_xai_results(
@@ -476,7 +504,8 @@ if st.session_state.get("best_model_result"):
                          "adaptive_retry", "hidden_profile"}
         }
         st.json(clean_cfg)
-        st.caption(f"Val accuracy: **{round(best_result.val_metric, 4)}** | Val loss: **{round(best_result.val_loss, 4)}**")
+        metric_caption = "Val (-MSE)" if "regression" in st.session_state["task_info"].task_type else "Val accuracy"
+        st.caption(f"{metric_caption}: **{round(best_result.val_metric, 4)}** | Val loss: **{round(best_result.val_loss, 4)}**")
 
 
 st.header("Step 7: AI-Generated Insights")
@@ -495,8 +524,8 @@ if st.session_state.get("xai_results") and st.session_state.get("test_metrics"):
                     ),
                 },
                 metrics=st.session_state["test_metrics"],
-                llm_provider=CONFIG["api"].get("use_llm", "gemini"),
-                api_keys=CONFIG["api"],
+                llm_provider=DEFAULT_LLM_PROVIDER,
+                api_keys=API_CONFIG,
             )
             st.session_state["llm_report"] = report
 
@@ -548,8 +577,8 @@ if st.session_state.get("llm_report"):
                 answer = ask_llm_question(
                     question=user_q,
                     context=chat_context,
-                    llm_provider=CONFIG["api"].get("use_llm", "gemini"),
-                    api_keys=CONFIG["api"],
+                    llm_provider=DEFAULT_LLM_PROVIDER,
+                    api_keys=API_CONFIG,
                 )
             st.markdown(answer)
 

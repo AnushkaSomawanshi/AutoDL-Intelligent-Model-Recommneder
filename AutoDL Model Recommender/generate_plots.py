@@ -1,15 +1,16 @@
+from pathlib import Path
 import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
-import os
+
+BASE_DIR = Path(__file__).resolve().parent
 
 # Load the data
-df = pd.read_csv('benchmark_paper_results.csv')
+df = pd.read_csv(BASE_DIR / 'benchmark_paper_results.csv')
 
-# Target artifact directory
-# From user context: C:\Users\Palash Hemade\.gemini\antigravity\brain\1e55ad45-0a12-47d3-a735-51fba40a0372\artifacts
-artifact_dir = r"C:\Users\Palash Hemade\.gemini\antigravity\brain\1e55ad45-0a12-47d3-a735-51fba40a0372\artifacts"
-os.makedirs(artifact_dir, exist_ok=True)
+# Save plots into the repository's plots/ directory
+artifact_dir = BASE_DIR / "plots"
+artifact_dir.mkdir(parents=True, exist_ok=True)
 
 # Set the style
 sns.set_theme(style="whitegrid", context="paper", font_scale=1.2)

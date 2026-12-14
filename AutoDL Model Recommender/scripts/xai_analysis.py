@@ -143,8 +143,8 @@ def main():
         report = generate_explanation(
             xai_results=xai_res,
             model_info={"model_type": "Deep Learning MLP", "task_type": "Classification", "train_acc": val_acc},
-            metrics={"test_accuracy": test_acc},
-            llm_provider="gemini", # Force use gemini as key is present
+            metrics={"accuracy": test_acc, "test_accuracy": test_acc},
+            llm_provider=config.get("api", {}).get("use_llm", "gemini"),
             api_keys=api_keys
         )
         

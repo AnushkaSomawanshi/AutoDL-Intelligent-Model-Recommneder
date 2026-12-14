@@ -266,7 +266,7 @@ def ask_llm_question(
     context : dict
         Keys expected: model_info, test_metrics, xai_results, best_config.
     llm_provider : str
-        'gemini' or 'claude'.
+        'groq', 'gemini', or 'claude'.
     api_keys : dict
         API key mapping.
 
@@ -352,7 +352,7 @@ def suggest_config_with_llm(
     meta_features : dict or None
         Dataset meta-features.
     llm_provider : str
-        'gemini' or 'claude'.
+        'groq', 'gemini', or 'claude'.
     api_keys : dict
         API key mapping.
 
@@ -399,7 +399,7 @@ def suggest_config_with_llm(
         except (json.JSONDecodeError, AttributeError) as e:
             LOGGER.warning("LLM config suggestion parse failed: %s — raw: %s", e, raw[:200])
 
-    # Fallback: return the best previous config
-    best = sorted_results[-1].get("config", {})
+    # Fallback: return a copy of the best previous config
+    best = dict(sorted_results[-1].get("config", {}))
     best["reason"] = "LLM suggestion unavailable. Returning the best observed config as fallback."
     return best
